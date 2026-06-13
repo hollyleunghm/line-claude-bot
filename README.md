@@ -1,8 +1,57 @@
 # LINE × Claude bot
 
-喺 LINE 同 Claude 傾偈嘅最簡 bot。FastAPI webhook + 官方 Anthropic SDK，自己驗 LINE 簽名，少依賴。
+喺 LINE 同 Claude 傾偈嘅 bot。有兩條路線：
 
-## 架構
+- **最簡路線（推薦）** = `valtown_bot.ts`：免 GitHub、免 server、免裝 Python，貼一個檔案上網就掂。
+- 進階路線 = `main.py`：自己部署 Python（Render 等），可駁資料庫做永久記憶。
+
+---
+
+## ⭐ 最簡路線：Val Town（約 10 分鐘，全程喺瀏覽器）
+
+**你只需要：一部有 LINE app 的手機、一個 email。唔使裝任何嘢。**
+
+### 步驟 1 — 攞 LINE 兩個 key
+1. 電腦開 <https://developers.line.biz/console/>，用 LINE 帳號登入。
+2. **Create a new provider**（名隨便）→ **Create a Messaging API channel**（填名、類別、同意條款）。
+3. 入個 channel 抄兩個值：
+   - **Basic settings** 分頁 → **Channel secret**
+   - **Messaging API** 分頁 → **Channel access token (long-lived)** → 撳 Issue → 抄低
+4. **Messaging API** 分頁：開 **Allow bot to join group chats**；再去佢指的 LINE Official Account Manager 把 **Auto-reply** 關 OFF。
+
+### 步驟 2 — 攞 Anthropic API key
+1. 開 <https://console.anthropic.com> 註冊／登入。
+2. **Billing** 加少少 credit（US$5 已用好耐）。
+3. **API Keys** → Create Key → 抄低。
+
+### 步驟 3 — 貼上 Val Town
+1. 開 <https://www.val.town> 註冊（可用 Google/GitHub 登入）。
+2. 撳 **New** → 揀 **HTTP**（HTTP val）。
+3. 把 `valtown_bot.ts` 成份 copy 入去，覆蓋原本嗰幾行。
+4. 左下 / 設定處撳 **Save**（會自動部署，畀你一條公開網址，似 `https://你帳號-你val名.web.val.run`）→ 抄低條網址。
+
+### 步驟 4 — 設定 3 個 secret
+去 <https://www.val.town/settings/environment-variables>，加：
+- `LINE_CHANNEL_SECRET`
+- `LINE_CHANNEL_ACCESS_TOKEN`
+- `ANTHROPIC_API_KEY`
+
+（選填：`CLAUDE_MODEL` 預設 `claude-haiku-4-5` 最平；想最叻改 `claude-opus-4-8`。）
+
+### 步驟 5 — 接駁 LINE webhook
+1. 返 LINE console → **Messaging API** 分頁 → **Webhook URL** 填：你嘅 Val 網址（直接貼，唔使加 `/callback`）。
+2. 撳 **Verify** → Success → 把 **Use webhook** 撳 ON。
+
+### 步驟 6 — 測試
+- **私訊**：用手機 LINE 掃 Messaging API 分頁嗰個 QR code 加個 bot → 傳「你好」→ 幾秒內有回覆。
+- **Group**：建 group → 邀請個 bot → 打「claude 你好」或 @個 bot 先會回。
+- 鎖死只你個 group 用：入 group 後睇 Val Town 的 **Logs** 抄低 `Joined group Cxxxx` 個 id → 加 secret `GROUP_ALLOWLIST=Cxxxx`。
+
+> Val Town 免費額度對個人自用足夠，唔休眠。要永久記憶（重新部署都記得）之後可改用佢內建 sqlite。
+
+---
+
+## 架構（進階 Python 路線）
 
 ```
 LINE 用戶 → LINE 平台 → POST /callback (你部 server) → 驗簽名 → Claude API → reply
