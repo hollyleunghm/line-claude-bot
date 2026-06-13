@@ -61,8 +61,22 @@ ngrok http 8000
 - 想慳錢可改環境變數 `CLAUDE_MODEL=claude-haiku-4-5`（最平最快）或 `claude-sonnet-4-6`（中間）。
 - LINE Messaging API 有免費訊息額度，個人自用一般夠。
 
+## 喺 group 同你同朋友一齊傾
+
+1. LINE 後台 Messaging API 設定開 **「Allow bot to join group chats」**。
+2. 喺 LINE group 邀請個 bot 入嚟。
+3. 喺 group 入面 **@個 bot** 或者句子含關鍵字（預設 `claude` / `小助手`）佢先會回 —— 唔會偷睇晒全部對話送去 AI，慳錢又少嘈。
+4. 同一個 group 共享一段記憶（用 `groupId` 做 key），即 Claude 會跟住你同朋友嘅上文下理一齊傾。
+
+### 隱私 / 防濫用
+
+- **只准你個 group 用**：第一次入 group 後睇 server log 抄低個 `groupId`，填入環境變數 `GROUP_ALLOWLIST`，之後其他 group 加咗都會被無視。
+- 你自己 host、key 自己揸，訊息**唔經任何第三方 bot 平台**；唯一外送對象係 Anthropic（生成回覆用，API 預設唔攞嚟訓練）。
+- LINE 只畀匿名 `userId`，**唔會洩漏電話/真名**。
+- 禮貌上同朋友講聲：呢個 group 的訊息會經 AI 處理。
+
 ## 已知限制 / 下一步
 
 - 對話記憶喺記憶體，重啟清空 → 要持久化用 Redis。
 - 只處理文字訊息（圖片/貼圖會禮貌回一句）。
-- 冇速率限制 / 用戶白名單 → 公開個 bot 前最好加。
+- group 入面暫時冇分辨邊個朋友講（Claude 當成一段共同對話）；要分人可再加 LINE profile 查詢。

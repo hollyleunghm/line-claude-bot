@@ -46,12 +46,28 @@ SYSTEM_PROMPT = os.environ.get(
 
 LINE_REPLY_URL = "https://api.line.me/v2/bot/message/reply"
 LINE_MAX_CHARS = 5000  # LINE 單則文字訊息上限
-MAX_HISTORY_TURNS = 12  # 每人保留最近 N 對對話 (user+assistant 為一對)
+MAX_HISTORY_TURNS = 12  # 每段對話保留最近 N 對 (user+assistant 為一對)
+
+# 隱私 / 防濫用設定 ──────────────────────────────────────────────────────
+# GROUP_ALLOWLIST: 逗號分隔的 groupId 白名單。設咗之後, 只有名單內的 group
+# 先會用個 bot; 其他 group 加咗都會被無視 (防止有人偷加、用你 API 額度)。
+# 第一次入 group 時, 個 groupId 會 print 喺 log, 抄返落 env 即可。
+GROUP_ALLOWLIST = {
+    g.strip() for g in os.environ.get("GROUP_ALLOWLIST", "").split(",") if g.strip()
+}
+# 喺 group 入面, 只有訊息「@提到個 bot」或含以下任何關鍵字先回 (慳錢 + 唔嘈)。
+# 一對一私訊則永遠會回。
+TRIGGER_WORDS = [
+    w.strip().lower()
+    for w in os.environ.get("TRIGGER_WORDS", "claude,claud,小助手").split(",")
+    if w.strip()
+]
 
 client = anthropic.Anthropic()  # 由 ANTHROPIC_API_KEY 環境變數讀 key
 app = FastAPI()
 
-# 極簡對話記憶: { line_user_id: [ {role, content}, ... ] }
+# 極簡對話記憶: { conversation_key: [ {role, content}, ... ] }
+# conversation_key 喺 group 用 groupId (大家共享同一段對話), 私訊用 userId。
 # 注意: 存喺記憶體, 程式重啟即清空。要持久化請改用 DB/Redis。
 _history: dict[str, list[dict]] = {}
 
@@ -115,23 +131,68 @@ async def reply_to_line(reply_token: str, text: str) -> None:
             log.error("LINE reply failed: %s %s", r.status_code, r.text)
 
 
-async def handle_event(event: dict) -> None:
-    if event.get("type") != "message":
-        return
-    message = event.get("message", {})
-    if message.get("type") != "text":
-        # 暫時只處理文字; 其他類型禮貌回覆
-        token = event.get("replyToken")
-        if token:
-            await reply_to_line(token, "我而家只可以處理文字訊息 🙏")
-        return
+def conversation_key(source: dict) -> str | None:
+    """決定用邊個 id 做對話 / 記憶的 key。"""
+    stype = source.get("type")
+    if stype == "group":
+        return source.get("groupId")
+    if stype == "room":  # 多人聊天室 (非正式 group)
+        return source.get("roomId")
+    return source.get("userId")  # 一對一私訊
 
-    user_id = event.get("source", {}).get("userId", "anon")
-    user_text = message.get("text", "")
+
+def should_reply_in_group(message: dict) -> bool:
+    """group/room 入面: 被 @ 提到本 bot, 或訊息含關鍵字, 先回。"""
+    mention = message.get("mention") or {}
+    for m in mention.get("mentionees", []):
+        if m.get("isSelf"):  # 個 bot 自己被 @
+            return True
+    text = (message.get("text") or "").lower()
+    return any(w in text for w in TRIGGER_WORDS)
+
+
+async def handle_event(event: dict) -> None:
+    source = event.get("source", {})
+    stype = source.get("type")
+    is_group = stype in ("group", "room")
     reply_token = event.get("replyToken")
 
+    # 被加入新 group 時打個招呼 (順便喺 log 印出 groupId 畀你抄落白名單)
+    if event.get("type") == "join":
+        log.info("Joined %s: %s", stype, conversation_key(source))
+        if reply_token:
+            await reply_to_line(
+                reply_token,
+                "大家好，我係 Claude 助手 👋 喺 group 入面 @我 或講「claude」我就會回覆。",
+            )
+        return
+
+    if event.get("type") != "message":
+        return
+
+    # group 白名單: 設咗就只服務名單內的 group
+    if is_group and GROUP_ALLOWLIST:
+        key = conversation_key(source)
+        if key not in GROUP_ALLOWLIST:
+            log.info("Ignoring %s outside allowlist: %s", stype, key)
+            return
+
+    message = event.get("message", {})
+
+    # group 入面冇 @ 又冇關鍵字 → 唔出聲 (慳錢、唔嘈、唔會偷睇全部對話送去 AI)
+    if is_group and not should_reply_in_group(message):
+        return
+
+    if message.get("type") != "text":
+        if reply_token:
+            await reply_to_line(reply_token, "我而家只可以處理文字訊息 🙏")
+        return
+
+    key = conversation_key(source) or "anon"
+    user_text = message.get("text", "")
+
     # Anthropic SDK 係同步的, 放去 thread 避免阻塞 event loop
-    reply = await asyncio.to_thread(ask_claude, user_id, user_text)
+    reply = await asyncio.to_thread(ask_claude, key, user_text)
     if reply_token:
         await reply_to_line(reply_token, reply)
 
